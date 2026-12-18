@@ -929,7 +929,7 @@ impl PartialOrd for f16 {
 impl FromStr for f16 {
     type Err = ParseFloatError;
     fn from_str(src: &str) -> Result<f16, ParseFloatError> {
-        f32::from_str(src).map(f16::from_f32)
+        crate::parse::parse_f16_bits(src).map(f16::from_bits)
     }
 }
 
@@ -2007,5 +2007,72 @@ mod test {
         let a = f16::NAN;
         let b = f16::NAN;
         assert!(a.min(b).is_nan());
+    }
+
+    #[test]
+    fn test_from_str_no_double_rounding() {
+        let cases: [(&str, u16); 16] = [
+            // Reported double-rounding cases from #154
+            ("0.00009498", 0x0639),
+            ("0.0116539", 0x21f7),
+            ("1.0004883", 0x3c01),
+            ("2.98023224e-8", 0x0001),
+            ("65519.99999", 0x7bff),
+            // Negatives of the same boundaries
+            ("-0.00009498", 0x8639),
+            ("-1.0004883", 0xbc01),
+            ("-2.98023224e-8", 0x8001),
+            ("-65519.99999", 0xfbff),
+            // Exact midpoints (round-to-nearest-even) & ultra-long strings past f64 precision
+            ("1.00048828125", 0x3c00), // exact tie between 0x3c00 (even) and 0x3c01 (odd)
+            ("1.00048828125000000000000000000000000000000001", 0x3c01),
+            ("1.00048828124999999999999999999999999999999999", 0x3c00),
+            ("1.00146484375", 0x3c02), // exact tie between 0x3c01 (odd) and 0x3c02 (even)
+            ("1.00146484374999999999999999999999999999999999", 0x3c01),
+            ("65520", 0x7c00), // exact overflow tie: 0x7bff is odd -> rounds up to inf
+            ("65519.99999999999999999999999999999999999999", 0x7bff),
+        ];
+        for (s, want) in cases {
+            let got = s.parse::<f16>().unwrap().to_bits();
+            assert_eq!(
+                got, want,
+                "f16::from_str({s:?}) = {got:#06x}, want {want:#06x}"
+            );
+        }
+
+        // Exact half-min-subnormal 2^-25 = 2.98023223876953125e-8
+        assert_eq!(
+            "2.98023223876953125e-8".parse::<f16>().unwrap().to_bits(),
+            0x0000
+        );
+        assert_eq!(
+            "2.9802322387695312500000000000001e-8"
+                .parse::<f16>()
+                .unwrap()
+                .to_bits(),
+            0x0001
+        );
+        assert_eq!(
+            "-2.98023223876953125e-8".parse::<f16>().unwrap().to_bits(),
+            0x8000
+        );
+        assert_eq!(
+            "-2.9802322387695312500000000000001e-8"
+                .parse::<f16>()
+                .unwrap()
+                .to_bits(),
+            0x8001
+        );
+
+        // Special values and errors
+        assert_eq!("0.0".parse::<f16>().unwrap().to_bits(), 0x0000);
+        assert_eq!("-0.0".parse::<f16>().unwrap().to_bits(), 0x8000);
+        assert_eq!("inf".parse::<f16>().unwrap().to_bits(), 0x7c00);
+        assert_eq!("-infinity".parse::<f16>().unwrap().to_bits(), 0xfc00);
+        assert!("NaN".parse::<f16>().unwrap().is_nan());
+        assert!("-NaN".parse::<f16>().unwrap().is_nan());
+        assert!("".parse::<f16>().is_err());
+        assert!(" 1.0".parse::<f16>().is_err());
+        assert!("not_a_float".parse::<f16>().is_err());
     }
 }
