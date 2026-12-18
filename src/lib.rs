@@ -239,6 +239,8 @@ mod binary16;
 mod leading_zeros;
 #[cfg(feature = "num-traits")]
 mod num_traits;
+#[cfg(not(target_arch = "spirv"))]
+mod parse;
 
 #[cfg(not(target_arch = "spirv"))]
 pub mod slice;

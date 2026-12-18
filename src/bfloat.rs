@@ -918,7 +918,7 @@ impl PartialOrd for bf16 {
 impl FromStr for bf16 {
     type Err = ParseFloatError;
     fn from_str(src: &str) -> Result<bf16, ParseFloatError> {
-        f32::from_str(src).map(bf16::from_f32)
+        crate::parse::parse_bf16_bits(src).map(bf16::from_bits)
     }
 }
 
@@ -1921,5 +1921,58 @@ mod test {
         let a = bf16::NAN;
         let b = bf16::NAN;
         assert!(a.min(b).is_nan());
+    }
+
+    #[test]
+    fn test_from_str_no_double_rounding() {
+        let cases: [(&str, u16); 13] = [
+            // Reported double-rounding cases from #154
+            ("5.973e-14", 0x2987),
+            ("0.01083374", 0x3c31),
+            ("1.00390625001", 0x3f81),
+            // Negatives
+            ("-5.973e-14", 0xa987),
+            ("-0.01083374", 0xbc31),
+            ("-1.00390625001", 0xbf81),
+            // Exact midpoints & ultra-long strings past f64 precision
+            ("1.00390625", 0x3f80), // exact tie between 0x3f80 (even) and 0x3f81 (odd)
+            ("1.00390625000000000000000000000000000000000001", 0x3f81),
+            ("1.00390624999999999999999999999999999999999999", 0x3f80),
+            ("1.01171875", 0x3f82), // exact tie between 0x3f81 (odd) and 0x3f82 (even)
+            ("1.01171874999999999999999999999999999999999999", 0x3f81),
+            // Overflow boundary: 511 * 2^119 = 339617752923046005526922703901628039168
+            ("339617752923046005526922703901628039168", 0x7f80),
+            (
+                "339617752923046005526922703901628039167.99999999999999999999",
+                0x7f7f,
+            ),
+        ];
+        for (s, want) in cases {
+            let got = s.parse::<bf16>().unwrap().to_bits();
+            assert_eq!(
+                got, want,
+                "bf16::from_str({s:?}) = {got:#06x}, want {want:#06x}"
+            );
+        }
+
+        // Exact half-min-subnormal 2^-134 = 5^134 * 10^-134
+        let half_min_sub = "4.591774807899560578002877098524397178979162331140966880893561352650067419745028018951416015625e-41";
+        let above_half_min_sub = "4.5917748078995605780028770985243971789791623311409668808935613526500674197450280189514160156251e-41";
+        assert_eq!(half_min_sub.parse::<bf16>().unwrap().to_bits(), 0x0000);
+        assert_eq!(
+            above_half_min_sub.parse::<bf16>().unwrap().to_bits(),
+            0x0001
+        );
+
+        // Special values and errors
+        assert_eq!("0.0".parse::<bf16>().unwrap().to_bits(), 0x0000);
+        assert_eq!("-0.0".parse::<bf16>().unwrap().to_bits(), 0x8000);
+        assert_eq!("inf".parse::<bf16>().unwrap().to_bits(), 0x7f80);
+        assert_eq!("-infinity".parse::<bf16>().unwrap().to_bits(), 0xff80);
+        assert!("NaN".parse::<bf16>().unwrap().is_nan());
+        assert!("-NaN".parse::<bf16>().unwrap().is_nan());
+        assert!("".parse::<bf16>().is_err());
+        assert!(" 1.0".parse::<bf16>().is_err());
+        assert!("not_a_float".parse::<bf16>().is_err());
     }
 }
